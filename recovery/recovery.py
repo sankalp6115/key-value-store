@@ -13,7 +13,7 @@ from logger.logger import logger
 load_dotenv(ROOT_DIR / ".env")
 
 LOGGING_DIR = Path(os.getenv("LOGGING_DIR", "logs"))
-LOGGING_DIR.mkdir(parents=True, exist_ok=True)
+# LOGGING_DIR.mkdir(parents=True, exist_ok=True)
 LOGGING_FILE = LOGGING_DIR / "store.log"
 
 MUTATION_OPS = {"PUT", "REPLACE", "DELETE"}
