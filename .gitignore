@@ -11,3 +11,6 @@ wheels/
 *.log
 *cache*
 .env
+
+logs
+*.log
