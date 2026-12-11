@@ -7,6 +7,7 @@ sys.path.append(str(ROOT_DIR))
 
 from storage.store import KVStore
 from recovery.recovery import recovery
+from recovery.compactor import compact
 
 
 def main():
@@ -32,6 +33,9 @@ def main():
     # print / list command
     subparsers.add_parser("print", help="Print all key-value pairs in the store")
 
+    # compact command
+    subparsers.add_parser("compact", help="Compact the append-only log")
+
     # interactive command
     subparsers.add_parser("interactive", help="Start an interactive session (REPL)")
 
@@ -53,6 +57,9 @@ def main():
         print(store.delete(args.key))
     elif args.command == "print":
         print(store.store)
+    elif args.command == "compact":
+        compact()
+        print("Compacted log.")
     elif args.command == "interactive":
         from main import run_interactive
         run_interactive(store)

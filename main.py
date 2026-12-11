@@ -1,5 +1,6 @@
 from storage.store import KVStore
 from recovery.recovery import recovery
+from recovery.compactor import compact
 
 
 def run_interactive(store=None):
@@ -14,6 +15,7 @@ Commands:
     'delete' : Delete a key from store
     'print'  : Print the entire in-memory store
     'recover': Re-sync store from logs
+    'compact': Compact the append-only log
     'exit'   : Exit
 """)
 
@@ -43,6 +45,10 @@ Commands:
         elif choice == "recover":
             recovery(store)
             print("Recovered store from logs.")
+
+        elif choice == "compact":
+            compact()
+            print("Compacted log.")
 
         elif choice in ("exit", "quit"):
             print("Goodbye!")
