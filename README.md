@@ -1,27 +1,31 @@
 # key-val-museum
 
-A lightweight, append-only-log key-value store in Python with crash recovery, atomic log compaction, a CLI, and an interactive REPL.
+A lightweight, append-only-log key-value store in Python with crash recovery, timestamp-preserving atomic log compaction, log rotation, a FastAPI HTTP API, a CLI, and an interactive REPL.
 
 ## Features
 
-- **In-memory key-value store** (`KVStore` in `storage/store.py`) supporting `put`, `get`, and `delete`.
-- **Append-only operation log** (`logger/logger.py`) using `shlex.quote` to safely persist keys and values with spaces or quotes.
-- **Crash recovery** (`recovery/recovery.py`) that replays `PUT`, `REPLACE`, and `DELETE` records on startup while skipping read-only ops and reporting malformed lines.
-- **Atomic log compaction** (`recovery/compactor.py`) that collapses history into `PUT` entries for live keys only, writes to a temporary file, `fsync`s, and swaps via `os.replace`.
-- **CLI & Interactive REPL** (`cli.py`, `main.py`).
+- **In-memory key-value store** (`KVStore` in `storage/store.py`) supporting thread-safe `put`, `get`, and `delete`.
+- **Append-only operation log** (`logger/logger.py`) using `WatchedFileHandler` and `shlex.quote` to safely persist keys and values with spaces or quotes across log rotations.
+- **Timestamp-preserving atomic compaction** (`recovery/compactor.py`) that collapses history into `PUT` entries for live keys only, keeps each key's original `PUT`/`REPLACE` timestamp, writes to `store.log.tmp`, `fsync`s, and swaps via `os.replace`.
+- **Automatic compaction & log rotation** (`KVStore.compact_log`) that periodically compacts the log and rotates oversized logs into `store.<timestamp>.log` archives.
+- **Multi-file crash recovery** (`recovery/recovery.py`) that replays rotated `store.<timestamp>.log` archives in chronological order followed by `store.log`, skipping read-only ops and reporting malformed lines.
+- **FastAPI Server, CLI & Interactive REPL** (`server.py`, `cli.py`, `main.py`).
 
 ## Project Structure
 
 ```text
 key_val_museum/
+├── server.py               # FastAPI HTTP server
 ├── cli.py                  # Subcommand CLI entry point
 ├── main.py                 # Interactive REPL
-├── storage/store.py        # KVStore implementation
-├── logger/logger.py        # Append-only logger configuration
+├── storage/store.py        # Thread-safe KVStore, auto-compaction & log rotation
+├── logger/logger.py        # WatchedFileHandler append-only logger
 ├── recovery/
-│   ├── recovery.py         # Log replay & corruption reporting
-│   └── compactor.py        # Atomic log compaction
-├── test/test.py            # Unit tests
+│   ├── recovery.py         # Multi-file log replay & corruption reporting
+│   └── compactor.py        # Timestamp-preserving atomic log compaction
+├── test/
+│   ├── test.py             # Unit tests
+│   └── manual_test.py      # HTTP load test script
 └── pyproject.toml          # Project metadata & dependencies
 ```
 
@@ -40,6 +44,19 @@ LOGGING_DIR=logs
 ```
 
 ## Usage
+
+### FastAPI Server (`server.py`)
+
+```bash
+uv run python3 server.py
+```
+
+Endpoints (default `http://localhost:8000`):
+- `GET /` — health check
+- `POST /api?key=...&val=...` — insert or update a key
+- `GET /api?key=...` — retrieve a value (`"NF"` if not found)
+- `DELETE /api?key=...` — delete a key
+- `GET /api/store/` — return the full in-memory store
 
 ### CLI (`cli.py`)
 
@@ -79,6 +96,14 @@ uv run python3 -m recovery.compactor
 
 ## Running Tests
 
+### Unit Tests
+
 ```bash
 uv run python3 -m unittest discover -s test -p "test*.py" -v
+```
+
+### HTTP Load Test (requires `server.py` running)
+
+```bash
+uv run python3 test/manual_test.py
 ```
