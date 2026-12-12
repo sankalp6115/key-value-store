@@ -7,6 +7,7 @@ from pathlib import Path
 
 import recovery.compactor as compactor_mod
 import recovery.recovery as recovery_mod
+import storage.store as store_mod
 from storage.store import KVStore
 
 
@@ -16,38 +17,41 @@ class TestKVStore(unittest.TestCase):
         self.log_file = Path(self.tmp_dir.name) / "store.log"
         self.tmp_log_file = Path(self.tmp_dir.name) / "store.log.tmp"
 
-        # Redirect recovery & compactor paths to temp dir so logs/store.log is untouched
+        # Redirect recovery, compactor, & store paths to temp dir so logs/store.log is untouched
         self._orig_rec_file = recovery_mod.LOGGING_FILE
         self._orig_cmp_file = compactor_mod.LOGGING_FILE
         self._orig_cmp_tmp = compactor_mod.TMP_FILE
+        self._orig_store_file = store_mod.LOGGING_FILE
         recovery_mod.LOGGING_FILE = self.log_file
         compactor_mod.LOGGING_FILE = self.log_file
         compactor_mod.TMP_FILE = self.tmp_log_file
+        store_mod.LOGGING_FILE = self.log_file
 
-        # Point root logger's FileHandler at the temp log file
-        root_logger = logging.getLogger()
-        self._orig_handlers = list(root_logger.handlers)
+        # Point key_val_museum logger's FileHandler at the temp log file
+        kv_logger = logging.getLogger("key_val_museum")
+        self._orig_handlers = list(kv_logger.handlers)
         for h in self._orig_handlers:
-            root_logger.removeHandler(h)
+            kv_logger.removeHandler(h)
 
         self._test_handler = logging.FileHandler(self.log_file, mode="w")
         self._test_handler.setFormatter(
             logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s")
         )
-        root_logger.addHandler(self._test_handler)
+        kv_logger.addHandler(self._test_handler)
 
         self.store = KVStore()
 
     def tearDown(self):
-        root_logger = logging.getLogger()
-        root_logger.removeHandler(self._test_handler)
+        kv_logger = logging.getLogger("key_val_museum")
+        kv_logger.removeHandler(self._test_handler)
         self._test_handler.close()
         for h in self._orig_handlers:
-            root_logger.addHandler(h)
+            kv_logger.addHandler(h)
 
         recovery_mod.LOGGING_FILE = self._orig_rec_file
         compactor_mod.LOGGING_FILE = self._orig_cmp_file
         compactor_mod.TMP_FILE = self._orig_cmp_tmp
+        store_mod.LOGGING_FILE = self._orig_store_file
         self.tmp_dir.cleanup()
 
     def test_bulk_put_and_get(self):
@@ -103,6 +107,57 @@ class TestKVStore(unittest.TestCase):
         corrupted = recovery_mod.recovery(recovered)
         self.assertEqual(corrupted, [])
         self.assertEqual(recovered.store, {"a": "2", "c": "it's ok"})
+
+    def test_auto_compact_threshold_and_backoff(self):
+        small_store = KVStore(max_log_bytes=100)
+        small_store.log_size_check_threshold = 0
+        for i in range(10):
+            small_store.put(f"k{i}", f"value_{i}")
+        self._test_handler.flush()
+
+        # First call increments counter (0 -> 1), second triggers compaction (1 > 0)
+        self.assertFalse(bool(small_store.compact_log()))
+        self.assertTrue(small_store.compact_log())
+        # Counter reset to 0, so immediate next call is throttled
+        self.assertFalse(bool(small_store.compact_log()))
+
+    def test_compaction_preserves_original_timestamps(self):
+        self.log_file.write_text(
+            "2026-01-01 10:00:00,000 [INFO] key_val_museum: PUT a 1\n"
+            "2026-01-02 11:00:00,000 [INFO] key_val_museum: REPLACE a 2\n"
+            "2026-01-03 12:00:00,000 [INFO] key_val_museum: PUT b 3\n"
+        )
+
+        compactor_mod.compact()
+
+        lines = self.log_file.read_text().strip().splitlines()
+        self.assertEqual(
+            lines,
+            [
+                "2026-01-02 11:00:00,000 [INFO] key_val_museum: PUT a 2",
+                "2026-01-03 12:00:00,000 [INFO] key_val_museum: PUT b 3",
+            ],
+        )
+
+    def test_recovery_replays_rotated_archives_in_order(self):
+        archive_1 = Path(self.tmp_dir.name) / "store.100.log"
+        archive_2 = Path(self.tmp_dir.name) / "store.200.log"
+        archive_1.write_text(
+            "2026-01-01 10:00:00,000 [INFO] key_val_museum: PUT a 1\n"
+            "2026-01-01 10:01:00,000 [INFO] key_val_museum: PUT b 1\n"
+        )
+        archive_2.write_text(
+            "2026-01-02 10:00:00,000 [INFO] key_val_museum: REPLACE a 2\n"
+            "2026-01-02 10:01:00,000 [INFO] key_val_museum: DELETE b\n"
+        )
+        self.log_file.write_text(
+            "2026-01-03 10:00:00,000 [INFO] key_val_museum: PUT c 3\n"
+        )
+
+        recovered = KVStore()
+        corrupted = recovery_mod.recovery(recovered)
+        self.assertEqual(corrupted, [])
+        self.assertEqual(recovered.store, {"a": "2", "c": "3"})
 
 
 if __name__ == "__main__":
