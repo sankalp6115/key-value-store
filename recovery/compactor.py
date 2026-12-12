@@ -9,8 +9,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(ROOT_DIR / ".env")
 sys.path.append(str(ROOT_DIR))
 
-from recovery.recovery import recovery
-from storage.store import KVStore
+from recovery.recovery import MUTATION_OPS, READ_OPS
 
 LOGGING_DIR = Path(os.getenv("LOGGING_DIR", "logs"))
 LOGGING_FILE = LOGGING_DIR / "store.log"
@@ -18,31 +17,48 @@ TMP_FILE = LOGGING_DIR / "store.log.tmp"
 
 
 def compact() -> None:
-    tmp_store = KVStore()
-    recovery(tmp_store)
+    if not LOGGING_FILE.exists():
+        return
 
-    compactor_logger = logging.getLogger("key_val_museum_compaction")
-    compactor_logger.setLevel(logging.INFO)
-    compactor_logger.propagate = False
+    # key -> (val, original_timestamp)
+    live_entries: dict[str, tuple[str, str]] = {}
 
-    handler = logging.FileHandler(TMP_FILE, mode="w")
-    handler.setFormatter(
-        logging.Formatter("%(asctime)s [%(levelname)s] key_val_museum: %(message)s")
-    )
-    compactor_logger.addHandler(handler)
+    with open(LOGGING_FILE, "r") as file:
+        for log_line in file:
+            log_line = log_line.strip()
+            if not log_line or "key_val_museum: " not in log_line:
+                continue
 
-    try:
-        for key, val in tmp_store.store.items():
-            compactor_logger.info(f"PUT {shlex.quote(key)} {shlex.quote(val)}")
-        handler.flush()
-        os.fsync(handler.stream.fileno())
-    finally:
-        compactor_logger.removeHandler(handler)
-        handler.close()
+            prefix, msg_part = log_line.split("key_val_museum: ", 1)
+            timestamp = prefix.split(" [", 1)[0].strip()
+
+            try:
+                tokens = shlex.split(msg_part.strip())
+            except ValueError:
+                continue
+
+            if not tokens or tokens[0] in READ_OPS or tokens[0] not in MUTATION_OPS:
+                continue
+
+            op = tokens[0]
+            if op in ("PUT", "REPLACE") and len(tokens) >= 3:
+                key = tokens[1].strip()
+                val = tokens[2].strip()
+                live_entries[key] = (val, timestamp)
+            elif op == "DELETE" and len(tokens) >= 2:
+                live_entries.pop(tokens[1].strip(), None)
+
+    with open(TMP_FILE, "w") as out:
+        for key, (val, timestamp) in live_entries.items():
+            out.write(
+                f"{timestamp} [INFO] key_val_museum: PUT {shlex.quote(key)} {shlex.quote(val)}\n"
+            )
+        out.flush()
+        os.fsync(out.fileno())
 
     os.replace(TMP_FILE, LOGGING_FILE)
 
-    for h in logging.getLogger().handlers:
+    for h in logging.getLogger("key_val_museum").handlers:
         if isinstance(h, logging.FileHandler) and Path(h.baseFilename).resolve() == LOGGING_FILE.resolve():
             h.close()
             h.mode = "a"

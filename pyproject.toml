@@ -8,6 +8,7 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
+    "faker>=40.69.0",
     "python-dotenv>=1.0.0",
 ]
 
@@ -17,3 +18,9 @@ key-val-museum = "key_val_museum:main"
 [build-system]
 requires = ["uv_build>=0.13.6,<0.14.0"]
 build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "faker>=40.69.0",
+    "httpx>=0.29.0",
+]
